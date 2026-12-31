@@ -49,8 +49,9 @@ button{background:var(--card);padding:6px 12px;cursor:pointer}
 <div class="sum"><span>Subtotal</span><span id="sub"></span></div>
 <div class="sum"><label>GST <input id="gst" type="number" min="0" step="any" inputmode="decimal"> %</label><span id="tax"></span></div>
 <div class="sum total"><span>Grand total</span><span id="total"></span></div></section>
-<section><h2>Sync between devices</h2><p id="status" role="status">Not connected. Entries stay on this device.</p>
-<div class="bar"><input id="url" class="conn" type="url" placeholder="Apps Script web app URL" aria-label="Web app URL"><input id="pass" class="conn" type="password" placeholder="Passphrase" aria-label="Passphrase"><button id="connect">Connect</button></div></section>
+<section><h2>Export to Google Sheet</h2><p>Replaces the Budget and Order tabs with what is on this page.</p>
+<div class="bar"><input id="url" class="conn" type="url" placeholder="Web app URL (ends in /exec)" aria-label="Web app URL"><input id="pass" class="conn" type="password" placeholder="Passphrase" aria-label="Passphrase"><button class="add" id="export">Export to sheet</button></div>
+<p id="status" role="status"></p></section>
 </main>
 <script>
 const SIZES=[200,300,400,500,600,700,800,900,1000,1200];
@@ -60,31 +61,7 @@ const PCS=[10,21,36,52,63,12,14,25,23,22], PRICE=[5,10,15,20,25,30,35,40,45,50];
 const sample=name=>({name,pcs:[...PCS],price:[...PRICE]});
 let S={gst:5,list:[sample('Flavour 1'),sample('Flavour 2')]},removed=null;
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.list))S=s}catch(e){}
-const store=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-const read=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
-let ready=false,dirty=!!read(KEY+'-dirty'),timer,queue=Promise.resolve();
-const save=()=>{store(KEY,JSON.stringify(S));dirty=true;store(KEY+'-dirty','1');clearTimeout(timer);timer=setTimeout(sync,1000)};
-const sync=()=>queue=queue.then(run);
-async function run(){
-  const url=read(KEY+'-url'),key=read(KEY+'-pass');if(!url)return;
-  const call=async data=>{
-    const r=await (await fetch(url,{method:'POST',body:JSON.stringify({key,data})})).json();
-    if(r.error)throw new Error(r.error);return r.data;
-  };
-  try{
-    let sent=JSON.stringify(S);
-    if(ready&&dirty)await call(S);
-    else{
-      const cloud=await call();
-      if(cloud&&!(dirty&&read(KEY+'-linked'))){
-        S=cloud;store(KEY,JSON.stringify(S));sent=JSON.stringify(S);removed=null;$('undo').hidden=true;$('gst').value=S.gst;render();
-      }else await call(S);
-    }
-    ready=true;store(KEY+'-linked','1');
-    if(JSON.stringify(S)===sent){dirty=false;store(KEY+'-dirty','')}
-    $('status').textContent='Synced at '+new Date().toLocaleTimeString();
-  }catch(e){$('status').textContent='Not synced: '+e.message+'. Check your internet, URL and passphrase.'}
-}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const num=v=>Math.max(0,parseFloat(v)||0);
 const fmt=v=>v.toLocaleString('en-IN',{maximumFractionDigits:3});
 const money=v=>'₹'+v.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -143,14 +120,19 @@ document.addEventListener('click',e=>{
 });
 $('undo').onclick=()=>{S.list.splice(removed.i,0,removed.f);$('undo').hidden=true;save();render()};
 $('gst').value=S.gst;render();
-$('url').value=read(KEY+'-url');$('pass').value=read(KEY+'-pass');
-$('connect').onclick=()=>{
-  if($('url').value.trim()!==read(KEY+'-url'))store(KEY+'-linked','');
-  store(KEY+'-url',$('url').value.trim());store(KEY+'-pass',$('pass').value);ready=false;sync();
+['url','pass'].forEach(k=>{try{$(k).value=localStorage.getItem(KEY+'-'+k)||''}catch(e){}});
+$('export').onclick=async()=>{
+  const url=$('url').value.trim(),key=$('pass').value,say=t=>$('status').textContent=t;
+  if(!url||!key)return say('Enter the web app URL and passphrase first.');
+  try{localStorage.setItem(KEY+'-url',url);localStorage.setItem(KEY+'-pass',key)}catch(e){}
+  $('export').disabled=true;say('Exporting…');
+  try{
+    const r=await(await fetch(url,{method:'POST',body:JSON.stringify({key,sizes:SIZES,data:S})})).json();
+    if(!r.ok)throw new Error(r.error||'The script is not the latest version');
+    say('Exported at '+new Date().toLocaleTimeString()+'. Open your sheet to see it.');
+  }catch(e){say('Export failed: '+e.message+'. Check the URL, passphrase and deployment.')}
+  $('export').disabled=false;
 };
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){ready=ready&&dirty;sync()}});
-window.addEventListener('online',sync);
-sync();
 </script>
 </body>
 </html>
