@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Peanut butter purchase planner</title>
+<meta name="claude:search" content="A purchase budget calculator for peanut butter stock. Enter pieces and unit price for each pack size and flavour, add or remove flavour tables, and see total kilograms, pieces, cost and GST. Spreadsheet-style tables.">
+<style>
+:root{box-sizing:border-box;color-scheme:light;--bg:#f3f5f4;--card:#fff;--ink:#1d2320;--mute:#5d6762;--line:#d5dcd8;--field:#fff6dc;--accent:#8a4b0f;--on:#fff;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#151a18;--card:#1f2623;--ink:#e8ede9;--mute:#a3afa9;--line:#37423d;--field:#38311d;--accent:#eeb062;--on:#221400}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#151a18;--card:#1f2623;--ink:#e8ede9;--mute:#a3afa9;--line:#37423d;--field:#38311d;--accent:#eeb062;--on:#221400}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:860px;margin:auto;padding:20px 14px 48px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:0}p{margin:0;color:var(--mute)}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-top:16px}
+.scroll{overflow-x:auto;margin-top:10px}
+table{width:100%;border-collapse:collapse}
+th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:right;white-space:nowrap}
+th{font-size:13px;color:var(--mute);font-weight:600;white-space:normal;vertical-align:bottom}
+th:first-child,td:first-child{text-align:left}
+tfoot td{font-weight:700;border-bottom:0}
+input,button{font:inherit;color:inherit;border-radius:5px;border:1px solid var(--line)}
+input{background:var(--field);text-align:right;width:100%;min-width:72px;padding:4px 6px}
+.name{text-align:left;font-weight:700;font-size:17px;flex:1;min-width:0}
+.head{display:flex;gap:10px;align-items:center}
+button{background:var(--card);padding:6px 12px;cursor:pointer}
+.add{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+#undo{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom,0px));box-shadow:0 2px 10px #0005;max-width:92%}
+#grand{border:2px solid var(--accent)}
+.del{padding:2px 10px;color:var(--mute)}
+.addrow{margin-top:10px}
+.sum{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
+.sum input{width:64px;min-width:0}
+.total{font-size:24px;font-weight:700;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>Peanut butter purchase planner</h1>
+<p>Type in the shaded boxes. Everything else is calculated.</p>
+<div class="bar"><button class="add" id="add">Add flavour</button><button id="undo" hidden></button></div>
+<div id="flavours"></div>
+<section><h2>All flavours, by pack size</h2><div class="scroll"><table>
+<thead><tr><th>Pack size (g)</th><th>Total pieces</th><th>Total weight (kg)</th><th>Total price (₹)</th></tr></thead>
+<tbody id="allBody"></tbody><tfoot id="allFoot"></tfoot></table></div></section>
+<section id="grand"><h2>Purchase budget</h2>
+<div class="sum"><span>Subtotal</span><span id="sub"></span></div>
+<div class="sum"><label>GST <input id="gst" type="number" min="0" step="any" inputmode="decimal"> %</label><span id="tax"></span></div>
+<div class="sum total"><span>Grand total</span><span id="total"></span></div></section>
+<div class="bar"><button class="add" id="export">Export to sheet</button></div>
+<p id="status" role="status"></p>
+</main>
+<script>
+// One-time setup: paste your web app URL between the quotes
+const WEB_APP_URL='https://script.google.com/macros/s/AKfycbyYJtp6aet1BQPeDX_xITrz2ckjCDk0_vCH3hcXk1WMATM-9pZ-z64GeqWTt3SaclTRXQ/exec';
+
+const SIZES=[200,300,400,500,600,700,800,900,1000,1200];
+const KEY='pb-planner-v1';
+const $=id=>document.getElementById(id);
+const PCS=[10,21,36,52,63,12,14,25,23,22], PRICE=[5,10,15,20,25,30,35,40,45,50];
+const sample=name=>({name,rows:SIZES.map((z,r)=>({size:z,pcs:PCS[r],price:PRICE[r]}))});
+let S={gst:5,list:[sample('Flavour 1'),sample('Flavour 2')]},undoLast=null;
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.list))S=s}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+// Data saved by the earlier version had fixed pack sizes: convert it once
+S.list.forEach(f=>{if(!f.rows){f.rows=SIZES.map((z,r)=>({size:z,pcs:(f.pcs||[])[r]??'',price:(f.price||[])[r]??''}));delete f.pcs;delete f.price}});
+const num=v=>Math.max(0,parseFloat(v)||0);
+const fmt=v=>v.toLocaleString('en-IN',{maximumFractionDigits:3});
+const money=v=>'₹'+v.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const row=(cells)=>'<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+
+function render(){
+  const box=$('flavours');box.innerHTML='';
+  S.list.forEach((f,i)=>{
+    const el=document.createElement('section');
+    el.innerHTML='<div class="head"><input class="name" data-i="'+i+'" data-k="name" aria-label="Flavour name"><button data-remove="'+i+'">Remove flavour</button></div><div class="scroll"><table><thead><tr><th>Pack size (g)</th><th>No. of pieces</th><th>Price per unit (₹)</th><th>Required (kg)</th><th>Total price (₹)</th><th></th></tr></thead><tbody>'+
+    f.rows.map((x,r)=>{
+      const inp=(k,label)=>'<input type="number" min="0" step="'+(k==='pcs'?1:'any')+'" inputmode="decimal" data-i="'+i+'" data-k="'+k+'" data-r="'+r+'" value="'+(x[k]??'')+'" aria-label="'+label+', row '+(r+1)+'">';
+      return row([inp('size','Pack size in grams'),inp('pcs','Pieces'),inp('price','Price per unit'),'<span id="kg'+i+'-'+r+'"></span>','<span id="am'+i+'-'+r+'"></span>','<button class="del" data-del="'+i+'" data-r="'+r+'" aria-label="Remove row '+(r+1)+'">×</button>']);
+    }).join('')+'</tbody><tfoot id="ft'+i+'"></tfoot></table></div><button class="addrow" data-addrow="'+i+'">Add pack size</button>';
+    el.querySelector('.name').value=f.name;
+    box.appendChild(el);
+  });
+  if(!S.list.length)box.innerHTML='<section><p>No flavours yet. Select “Add flavour” to start.</p></section>';
+  calc();
+}
+
+function calc(){
+  const all=new Map();
+  S.list.forEach((f,i)=>{
+    let P=0,K=0,A=0;
+    f.rows.forEach((x,r)=>{
+      const z=num(x.size),p=z?num(x.pcs):0,k=p*z/1000,a=p*num(x.price);
+      $('kg'+i+'-'+r).textContent=fmt(k);$('am'+i+'-'+r).textContent=fmt(a);
+      P+=p;K+=k;A+=a;
+      if(!z)return;
+      const t=all.get(z)||{p:0,k:0,a:0};
+      t.p+=p;t.k+=k;t.a+=a;all.set(z,t);
+    });
+    $('ft'+i).innerHTML=row(['Total',fmt(P),'',fmt(K),fmt(A),'']);
+  });
+  const list=[...all].sort((a,b)=>a[0]-b[0]),tot=k=>sum(list.map(x=>x[1][k]));
+  $('allBody').innerHTML=list.map(([z,t])=>row([fmt(z),fmt(t.p),fmt(t.k),fmt(t.a)])).join('');
+  const sub=tot('a'),tax=Math.round(sub*num(S.gst))/100;
+  $('allFoot').innerHTML=row(['Total',fmt(tot('p')),fmt(tot('k')),fmt(sub)]);
+  $('sub').textContent=money(sub);$('tax').textContent=money(tax);$('total').textContent=money(sub+tax);
+}
+
+document.addEventListener('input',e=>{
+  const t=e.target,d=t.dataset;
+  if(t.id==='gst')S.gst=t.value;
+  else if(d.k==='name')S.list[d.i].name=t.value;
+  else if(d.k)S.list[d.i].rows[d.r][d.k]=t.value;
+  save();calc();
+});
+const blank=size=>({size,pcs:'',price:''});
+$('add').onclick=()=>{
+  // A new flavour starts with the same pack sizes as the one above it
+  const last=S.list[S.list.length-1];
+  const rows=last&&last.rows.length?last.rows.map(x=>blank(x.size)):SIZES.map(blank);
+  S.list.push({name:'Flavour '+(S.list.length+1),rows});save();render();
+  const n=$('flavours').lastElementChild;n.scrollIntoView();n.querySelector('.name').select();
+};
+function offerUndo(text,fn){undoLast=fn;$('undo').hidden=false;$('undo').textContent=text}
+document.addEventListener('click',e=>{
+  const d=e.target.dataset;
+  if(d.remove!==undefined){
+    const i=+d.remove,f=S.list.splice(i,1)[0];
+    offerUndo('Undo removing '+(f.name||'flavour'),()=>S.list.splice(i,0,f));
+  }else if(d.del!==undefined){
+    const f=S.list[d.del],r=+d.r,x=f.rows.splice(r,1)[0];
+    offerUndo('Undo removing '+(x.size?x.size+' g':'row')+' from '+(f.name||'flavour'),()=>f.rows.splice(r,0,x));
+  }else if(d.addrow!==undefined){
+    S.list[d.addrow].rows.push(blank(''));
+  }else return;
+  save();render();
+  if(d.addrow!==undefined)document.querySelector('[data-i="'+d.addrow+'"][data-k="size"][data-r="'+(S.list[d.addrow].rows.length-1)+'"]').focus();
+});
+$('undo').onclick=()=>{undoLast();$('undo').hidden=true;save();render()};
+$('gst').value=S.gst;render();
+$('export').onclick=async()=>{
+  const url=WEB_APP_URL.trim(),say=t=>$('status').textContent=t;
+  if(!url.endsWith('/exec'))return say('Paste your web app URL (ending in /exec) into planner.html first.');
+  $('export').disabled=true;say('Exporting…');
+  try{
+    const r=await(await fetch(url,{method:'POST',body:JSON.stringify({data:S})})).json();
+    if(!r.ok)throw new Error(r.error||'The script is not the latest version');
+    say('Exported at '+new Date().toLocaleTimeString()+'. Check the Budget and Order tabs of “'+r.sheet+'”.');
+  }catch(e){say('Export failed: '+e.message+'. Check the URL and deployment.')}
+  $('export').disabled=false;
+};
+</script>
+</body>
+</html>
